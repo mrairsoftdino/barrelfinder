@@ -37,7 +37,17 @@ public class BarrelfinderClient implements ClientModInitializer {
 				try {
 					Field field = BiomeManager.class.getDeclaredField("biomeZoomSeed");
 					field.setAccessible(true);
-					long hash = field.getLong(Minecraft.getInstance().level.getBiomeManager());
+					Object level = Minecraft.getInstance().level;
+Object manager = null;
+for (Class<?> k = level.getClass(); k != null; k = k.getSuperclass()) {
+	for (Field f : k.getDeclaredFields()) {
+		if (f.getType() == BiomeManager.class) {
+			f.setAccessible(true);
+			manager = f.get(level);
+		}
+	}
+}
+long hash = field.getLong(manager);
 					List<long[]> copy = new ArrayList<>(found);
 					say("Suche laeuft...");
 					new Thread(() -> crack(copy, hash)).start();
