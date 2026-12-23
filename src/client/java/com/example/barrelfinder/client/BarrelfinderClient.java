@@ -1,83 +1,105 @@
 package com.example.barrelfinder.client;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
+import java.util.stream.IntStream;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.chunk.LevelChunkSection;
-import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.biome.BiomeManager;
 
 public class BarrelfinderClient implements ClientModInitializer {
+	// {chunkX, chunkZ, salt}
+	private final List<long[]> found = new ArrayList<>();
+
 	@Override
 	public void onInitializeClient() {
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
-			dispatcher.register(ClientCommands.literal("barrels").executes(context -> {
-				List<BlockPos> found = search(false);
-				context.getSource().sendFeedback(Component.literal(found.size() + " Barrel(s)"));
-				for (BlockPos pos : found.subList(0, Math.min(20, found.size()))) {
-					context.getSource().sendFeedback(Component.literal(
-						"X " + pos.getX() + "  Y " + pos.getY() + "  Z " + pos.getZ()));
-				}
-				return found.size();
+			dispatcher.register(ClientCommands.literal("pyramide").executes(c -> add(14357617L)));
+			dispatcher.register(ClientCommands.literal("dschungel").executes(c -> add(14357619L)));
+			dispatcher.register(ClientCommands.literal("hexe").executes(c -> add(14357620L)));
+			dispatcher.register(ClientCommands.literal("iglu").executes(c -> add(14357618L)));
+			dispatcher.register(ClientCommands.literal("reset").executes(c -> {
+				found.clear();
+				say("Liste geleert");
+				return 1;
 			}));
-			dispatcher.register(ClientCommands.literal("find").executes(context -> {
-				List<BlockPos> found = search(true);
-				context.getSource().sendFeedback(Component.literal(found.size() + " Erz(e)"));
-				for (BlockPos pos : found.subList(0, Math.min(10, found.size()))) {
-					context.getSource().sendFeedback(Component.literal(
-						"X " + pos.getX() + "  Y " + pos.getY() + "  Z " + pos.getZ()));
+			dispatcher.register(ClientCommands.literal("crackseed").executes(c -> {
+				if (found.size() < 8) {
+					say("Du brauchst mindestens 8 Strukturen, du hast " + found.size());
+					return 0;
 				}
-				return found.size();
+				try {
+					Field field = BiomeManager.class.getDeclaredField("biomeZoomSeed");
+					field.setAccessible(true);
+					long hash = field.getLong(Minecraft.getInstance().level.getBiomeManager());
+					List<long[]> copy = new ArrayList<>(found);
+					say("Suche laeuft...");
+					new Thread(() -> crack(copy, hash)).start();
+				} catch (ReflectiveOperationException e) {
+					say("Fehler: " + e);
+				}
+				return 1;
 			}));
 		});
 	}
 
-	private static List<BlockPos> search(boolean ores) {
-		Minecraft client = Minecraft.getInstance();
-		BlockPos me = client.player.blockPosition();
-		List<BlockPos> found = new ArrayList<>();
+	private int add(long salt) {
+		BlockPos p = Minecraft.getInstance().player.blockPosition();
+		found.add(new long[] {p.getX() >> 4, p.getZ() >> 4, salt});
+		say("Gespeichert: Chunk " + (p.getX() >> 4) + " / " + (p.getZ() >> 4) + " (" + found.size() + " gesamt)");
+		return 1;
+	}
 
-		for (int cx = (me.getX() >> 4) - 8; cx <= (me.getX() >> 4) + 8; cx++) {
-			for (int cz = (me.getZ() >> 4) - 8; cz <= (me.getZ() >> 4) + 8; cz++) {
-				LevelChunk chunk = client.level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false);
-				if (chunk == null) continue;
-				LevelChunkSection[] sections = chunk.getSections();
-				for (int i = 0; i < sections.length; i++) {
-					if (!sections[i].maybeHas(s -> wanted(s.getBlock(), ores))) continue;
-					int baseY = chunk.getSectionYFromSectionIndex(i) << 4;
-					for (int x = 0; x < 16; x++)
-						for (int y = 0; y < 16; y++)
-							for (int z = 0; z < 16; z++) {
-								if (!wanted(sections[i].getBlockState(x, y, z).getBlock(), ores)) continue;
-								BlockPos p = new BlockPos((cx << 4) + x, baseY + y, (cz << 4) + z);
-								if (!ores || exposed(client, p)) found.add(p);
-							}
-				}
+	private void crack(List<long[]> list, long hash) {
+		List<Long> structureSeeds = structureSeeds(list);
+		say(structureSeeds.size() + " Struktur-Seed(s) gefunden");
+		structureSeeds.parallelStream().forEach(lower -> {
+			for (long upper = 0; upper < 65536; upper++) {
+				long seed = (upper << 48) | lower;
+				if (BiomeManager.obfuscateSeed(seed) == hash) say("SEED: " + seed);
 			}
-		}
-		found.sort(Comparator.comparingDouble(pos -> pos.distSqr(me)));
-		return found;
+		});
+		say("Suche fertig");
 	}
 
-	private static boolean exposed(Minecraft client, BlockPos p) {
-		for (Direction d : Direction.values()) {
-			if (client.level.getBlockState(p.relative(d)).isAir()) return true;
-		}
-		return false;
+	private static void say(String text) {
+		Minecraft client = Minecraft.getInstance();
+		client.execute(() -> client.player.sendSystemMessage(Component.literal(text)));
 	}
 
-	private static boolean wanted(Block block, boolean ores) {
-		if (!ores) return block == Blocks.BARREL;
-		return block == Blocks.DEEPSLATE_EMERALD_ORE || block == Blocks.ANCIENT_DEBRIS;
+	//CORE
+	static List<Long> structureSeeds(List<long[]> list) {
+		List<Long> result = new ArrayList<>();
+		// Schritt 1: die unteren 20 Bit
+		for (long low = 0; low < (1L << 20); low++) {
+			if (!matches(low, list, 8)) continue;
+			long bits = low;
+			// Schritt 2: die restlichen 28 Bit
+			IntStream.range(0, 1 << 28).parallel()
+				.mapToLong(high -> ((long) high << 20) | bits)
+				.filter(seed -> matches(seed, list, 24))
+				.forEachOrdered(result::add);
+		}
+		return result;
 	}
+
+	static boolean matches(long seed, List<long[]> list, int mod) {
+		for (long[] s : list) {
+			long chunkX = s[0], chunkZ = s[1];
+			long regionX = Math.floorDiv(chunkX, 32L), regionZ = Math.floorDiv(chunkZ, 32L);
+			long state = (regionX * 341873128712L + regionZ * 132897987541L + seed + s[2]) ^ 0x5DEECE66DL;
+			state = (state * 0x5DEECE66DL + 0xBL) & ((1L << 48) - 1);
+			if ((state >>> 17) % 24 % mod != (chunkX - regionX * 32) % mod) return false;
+			state = (state * 0x5DEECE66DL + 0xBL) & ((1L << 48) - 1);
+			if ((state >>> 17) % 24 % mod != (chunkZ - regionZ * 32) % mod) return false;
+		}
+		return true;
+	}
+	//END
 }
