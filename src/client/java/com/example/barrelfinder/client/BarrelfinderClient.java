@@ -81,9 +81,9 @@ public class BarrelfinderClient implements ClientModInitializer {
 			}
 			ticks++;
 			if (ticks % 40 == 0) {
-				List<BlockPos> now = search(3, s -> is(s, "blue_terracotta"));
+				List<BlockPos> now = findMarks();
 				if (marks.isEmpty() && !now.isEmpty()) {
-					say("Pyramide erkannt! Stell dich auf den markierten blauen Block und gib /pyramide ein");
+					say(describe(now.get(0)));
 				}
 				marks = now;
 			}
@@ -96,6 +96,30 @@ public class BarrelfinderClient implements ClientModInitializer {
 				}
 			}
 		});
+	}
+
+	private static List<BlockPos> findMarks() {
+		List<BlockPos> hits = search(3, s -> is(s, "blue_terracotta") || is(s, "cauldron")
+			|| is(s, "dispenser") || is(s, "furnace") || is(s, "campfire"));
+		hits.removeIf(p -> describe(p) == null);
+		return hits;
+	}
+
+	private static String describe(BlockPos p) {
+		BlockState s = Minecraft.getInstance().level.getBlockState(p);
+		if (is(s, "blue_terracotta")) return "Pyramide erkannt: auf die Markierung stellen, /pyramide";
+		if (is(s, "cauldron") && near(p, "crafting_table")) return "Hexenhuette erkannt: zur Markierung stellen, /hexe";
+		if (is(s, "dispenser") && near(p, "mossy_cobblestone")) return "Dschungeltempel erkannt: zur Markierung stellen, /dschungel";
+		if (is(s, "furnace") && near(p, "red_bed") && near(p, "snow_block")) return "Iglu erkannt: zur Markierung stellen, /iglu";
+		if (is(s, "campfire") && near(p, "white_wool_stairs")) return "Abandoned Camp erkannt (zaehlt nicht fuer den Seed)";
+		return null;
+	}
+
+	private static boolean near(BlockPos p, String name) {
+		for (BlockPos q : BlockPos.betweenClosed(p.offset(-4, -3, -4), p.offset(4, 3, 4))) {
+			if (is(Minecraft.getInstance().level.getBlockState(q), name)) return true;
+		}
+		return false;
 	}
 
 	private static boolean is(BlockState state, String name) {
